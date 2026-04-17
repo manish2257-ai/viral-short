@@ -62,8 +62,7 @@ function escapeDrawtext(text: string): string {
     .replace(/%/g, "\\%");
 }
 
-// Word-wrap text to fit within a pixel width
-// Returns array of lines
+// Word-wrap text to fit within character count per line
 function wrapText(text: string, maxCharsPerLine: number): string[] {
   const words = text.split(" ");
   const lines: string[] = [];
@@ -78,6 +77,13 @@ function wrapText(text: string, maxCharsPerLine: number): string[] {
   }
   if (current) lines.push(current);
   return lines;
+}
+
+// Safely parse a number from a request body field, with min/max clamping
+function parseIntField(value: unknown, fallback: number, min: number, max: number): number {
+  const n = parseInt(String(value ?? fallback), 10);
+  if (isNaN(n)) return fallback;
+  return Math.min(Math.max(n, min), max);
 }
 
 // POST /api/generate-video
@@ -96,48 +102,62 @@ router.post(
       return res.status(400).json({ error: "Image and audio files are required." });
     }
 
-    const { title = "", fact = "", factBy = "" } = req.body as {
-      title?: string;
-      fact?: string;
-      factBy?: string;
-    };
+    const body = req.body as Record<string, string>;
+    const title = (body["title"] ?? "").trim();
+    const fact = (body["fact"] ?? "").trim();
+    const factBy = (body["factBy"] ?? "").trim();
 
     if (!title || !fact) {
       return res.status(400).json({ error: "Title and fact text are required." });
     }
 
+    // Position offsets (pixels, clamped to ±500)
+    const titleX  = parseIntField(body["titleX"],   0, -500, 500);
+    const titleY  = parseIntField(body["titleY"],   0, -500, 500);
+    const factX   = parseIntField(body["factX"],    0, -500, 500);
+    const factY   = parseIntField(body["factY"],    0, -500, 500);
+    const factByX = parseIntField(body["factByX"],  0, -500, 500);
+    const factByY = parseIntField(body["factByY"],  0, -500, 500);
+
+    // Custom duration override (optional, 5–60 sec)
+    const customDuration = parseIntField(body["duration"], 0, 5, 60);
+
     const outputFilename = `video-${Date.now()}.mp4`;
     const outputPath = path.join(uploadsDir, outputFilename);
 
-    // Get audio duration to set video length (clamped to 5–30 sec)
-    let duration = 10;
+    // ── Get audio duration via ffprobe ──────────────────────────────────────
+    let audioDuration = 10;
     try {
       const { stdout } = await execAsync(
-        `ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${audioFile.path}"`
+        `ffprobe -v error -show_entries format=duration -of csv=p=0 "${audioFile.path}"`
       );
       const parsed = parseFloat(stdout.trim());
-      if (!isNaN(parsed)) duration = Math.min(Math.max(parsed, 5), 30);
+      if (!isNaN(parsed) && parsed > 0) audioDuration = parsed;
     } catch {
-      // fallback to 10 seconds
+      // keep fallback
     }
 
-    // Build drawtext filter chain
-    // Video dimensions: 1080x1920 (9:16)
-    const W = 1080;
+    // Final duration: use custom if provided, else use audio length (min 5 sec, max 60 sec)
+    const duration = customDuration > 0
+      ? customDuration
+      : Math.min(Math.max(audioDuration, 5), 60);
 
-    // ── TITLE: top, white bold text, red background box ──
+    // ── Build drawtext filters ───────────────────────────────────────────────
+    // Video dimensions: 1080x1920 (9:16)
+
+    // TITLE — top, white bold, red box
     const titleLines = wrapText(title.toUpperCase(), 28);
     const titleFontSize = 72;
     const titleLineHeight = titleFontSize + 14;
-    const titleTopPad = 80;
+    const titleBaseY = 80 + titleY;
     const titleFilters = titleLines
       .map((line, i) => {
-        const y = titleTopPad + i * titleLineHeight;
+        const y = Math.max(10, titleBaseY + i * titleLineHeight);
+        const xExpr = `(w-text_w)/2+${titleX}`;
         const text = escapeDrawtext(line);
         return (
           `drawtext=fontsize=${titleFontSize}:fontcolor=white:font=Sans:` +
-          `fontfile=:/NotoSans-Bold.ttf:` +
-          `text='${text}':x=(w-text_w)/2:y=${y}:` +
+          `text='${text}':x=${xExpr}:y=${y}:` +
           `box=1:boxcolor=red@0.85:boxborderw=18:` +
           `shadowcolor=black:shadowx=3:shadowy=3:` +
           `alpha='if(lt(t,0.3),t/0.3,1)'`
@@ -145,20 +165,19 @@ router.post(
       })
       .join(",");
 
-    // ── FACT: center, black text, yellow background box ──
+    // FACT — center, black text, yellow box
     const factLines = wrapText(fact, 30);
     const factFontSize = 58;
     const factLineHeight = factFontSize + 12;
-    // Center vertically — offset slightly above center
     const totalFactHeight = factLines.length * factLineHeight;
-    const factStartY = `(h/2-${Math.floor(totalFactHeight / 2)})`;
     const factFilters = factLines
       .map((line, i) => {
-        const y = `(${factStartY}+${i * factLineHeight})`;
+        const yExpr = `(h/2-${Math.floor(totalFactHeight / 2)}+${factY}+${i * factLineHeight})`;
+        const xExpr = `(w-text_w)/2+${factX}`;
         const text = escapeDrawtext(line);
         return (
           `drawtext=fontsize=${factFontSize}:fontcolor=black:font=Sans:` +
-          `text='${text}':x=(w-text_w)/2:y=${y}:` +
+          `text='${text}':x=${xExpr}:y=${yExpr}:` +
           `box=1:boxcolor=yellow@0.90:boxborderw=20:` +
           `shadowcolor=white@0.5:shadowx=2:shadowy=2:` +
           `alpha='if(lt(t,0.5),t/0.5,1)'`
@@ -166,36 +185,36 @@ router.post(
       })
       .join(",");
 
-    // ── FACT BY: bottom, white small text ──
+    // FACT BY — bottom, white small text
     const factByText = factBy ? `— ${factBy}` : "";
     const factByFilter = factByText
       ? `drawtext=fontsize=42:fontcolor=white:font=Sans:` +
-        `text='${escapeDrawtext(factByText)}':x=(w-text_w)/2:y=h-120:` +
+        `text='${escapeDrawtext(factByText)}':x=(w-text_w)/2+${factByX}:y=h-120+${factByY}:` +
         `box=1:boxcolor=black@0.50:boxborderw=12:` +
         `alpha='if(lt(t,0.7),t/0.7,1)'`
       : "";
 
-    // Combine all filters
+    // Combine video filters
     const vfParts = [
-      // Scale and pad image to 1080x1920 with black bars if needed
-      `scale=${W}:1920:force_original_aspect_ratio=increase,crop=${W}:1920`,
+      `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920`,
       titleFilters,
       factFilters,
       factByFilter,
     ].filter(Boolean);
     const vfChain = vfParts.join(",");
 
-    // Build FFmpeg command
-    // -loop 1: loop the image
-    // -stream_loop -1: loop the audio
-    // -shortest: stop when shortest stream ends (we'll force duration)
-    const ffmpegPath = "ffmpeg";
+    // ── Build FFmpeg command ─────────────────────────────────────────────────
+    // Audio looping strategy: use filter_complex aloop so short clips repeat
+    // to fill the full duration, then trim to exact duration.
     const ffmpegCmd = [
-      ffmpegPath,
-      `-y`,
-      `-loop 1 -t ${duration} -i "${imageFile.path}"`,
-      `-stream_loop -1 -i "${audioFile.path}"`,
-      `-vf "${vfChain}"`,
+      `ffmpeg -y`,
+      // Image input — loop indefinitely, stopped by output -t
+      `-loop 1 -i "${imageFile.path}"`,
+      // Audio input
+      `-i "${audioFile.path}"`,
+      // Loop audio with filter_complex and trim to target duration
+      `-filter_complex "[1:a]aloop=loop=-1:size=2147483647,atrim=duration=${duration}[a];[0:v]${vfChain}[v]"`,
+      `-map "[v]" -map "[a]"`,
       `-c:v libx264 -preset fast -crf 23 -pix_fmt yuv420p`,
       `-c:a aac -b:a 128k -ar 44100`,
       `-t ${duration}`,
@@ -206,20 +225,18 @@ router.post(
     try {
       await execAsync(ffmpegCmd, { maxBuffer: 10 * 1024 * 1024 });
     } catch (err) {
-      // Clean up temp files
       fs.unlink(imageFile.path, () => {});
       fs.unlink(audioFile.path, () => {});
       const message = err instanceof Error ? err.message : String(err);
-      return res.status(500).json({ error: `FFmpeg failed: ${message.slice(0, 500)}` });
+      return res.status(500).json({ error: `FFmpeg failed: ${message.slice(0, 600)}` });
     }
 
     // Clean up input files
     fs.unlink(imageFile.path, () => {});
     fs.unlink(audioFile.path, () => {});
 
-    // Return the download URL
     const downloadUrl = `/api/download/${outputFilename}`;
-    return res.json({ success: true, downloadUrl });
+    return res.json({ success: true, downloadUrl, duration });
   }
 );
 
