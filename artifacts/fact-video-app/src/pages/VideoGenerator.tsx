@@ -76,9 +76,9 @@ interface PositionControlProps {
 }
 
 function PositionControl({ label, xValue, yValue, onX, onY, collapsed, onToggle, accentColor }: PositionControlProps) {
-  const step = 20;
-  const min = -500;
-  const max = 500;
+  const step = 50;
+  const min = -2000;
+  const max = 2000;
 
   const clamp = (v: number) => Math.min(max, Math.max(min, v));
 
@@ -140,7 +140,7 @@ function PositionControl({ label, xValue, yValue, onX, onY, collapsed, onToggle,
           <DPad value={xValue} onChange={onX} axis="x" />
           <DPad value={yValue} onChange={onY} axis="y" />
           <p className="text-xs text-[hsl(215,20%,38%)]">
-            X: left(-) / right(+) · Y: up(-) / down(+)
+            X: left(-) / right(+) · Y: up(-) / down(+) · range ±2000
           </p>
         </div>
       )}
@@ -274,11 +274,11 @@ export default function VideoGenerator() {
               onFile={setImageFile}
             />
             <UploadZone
-              accept=".mp3,audio/mpeg"
+              accept=".mp3,.aac,.wav,.ogg,.m4a,.flac,.wma,.opus,audio/*"
               fieldName="audio"
               label="Background Music"
               icon="🎵"
-              hint="MP3 · auto-loops to fill duration"
+              hint="MP3/AAC/WAV/OGG · auto-loops"
               file={audioFile}
               onFile={setAudioFile}
             />

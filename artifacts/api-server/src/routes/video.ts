@@ -14,6 +14,34 @@ const router = Router();
 // Resolve paths relative to the artifact root (process.cwd() = artifacts/api-server)
 const uploadsDir = path.resolve(process.cwd(), "uploads");
 const publicDir  = path.resolve(process.cwd(), "public");
+const fontsDir   = path.resolve(process.cwd(), "fonts");
+
+// Custom fontconfig so FFmpeg finds our Noto fonts
+const fontConfigFile = path.join(fontsDir, "fonts.conf");
+const fontEnv = {
+  ...process.env,
+  FONTCONFIG_FILE: fontConfigFile,
+  FONTCONFIG_PATH: fontsDir,
+};
+
+// ── Font selection by Unicode script ─────────────────────────────────────────
+// Pick the most appropriate font file for the characters in the text.
+// Returns a fontfile= argument value OR empty string to fall back to font=Sans.
+function pickFontFile(text: string): string {
+  const arabicRange  = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
+  const devanagari   = /[\u0900-\u097F]/;
+  const cjk          = /[\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]/;
+  const notosans     = path.join(fontsDir, "NotoSans.ttf");
+  const arabic       = path.join(fontsDir, "NotoSansArabic.ttf");
+  const deva         = path.join(fontsDir, "NotoSansDevanagari.ttf");
+  const cjkFont      = path.join(fontsDir, "NotoSansCJK.otf");
+
+  if (arabicRange.test(text) && fs.existsSync(arabic)) return arabic;
+  if (devanagari.test(text)  && fs.existsSync(deva))   return deva;
+  if (cjk.test(text)         && fs.existsSync(cjkFont)) return cjkFont;
+  if (fs.existsSync(notosans)) return notosans;
+  return ""; // fall back to font=Sans (DejaVu)
+}
 
 if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 if (!fs.existsSync(publicDir))  fs.mkdirSync(publicDir,  { recursive: true });
@@ -35,10 +63,8 @@ const upload = multer({
     const mime = file.mimetype.toLowerCase();
     // Accept images by extension
     const isImage = /^(jpeg|jpg|png)$/.test(ext);
-    // Accept audio by extension OR common audio MIME types
-    const isAudio = /^(mp3|m4a|aac|ogg|wav)$/.test(ext)
-      || mime.startsWith("audio/")
-      || mime === "application/octet-stream";
+    // Accept any audio/video container — FFmpeg handles validation
+    const isAudio = !isImage; // anything that's not an image is treated as potential audio
     if (file.fieldname === "image" && isImage) return cb(null, true);
     if (file.fieldname === "audio" && isAudio) return cb(null, true);
     cb(new Error(`Invalid file type for field "${file.fieldname}" (got ext=${ext}, mime=${mime})`));
@@ -116,13 +142,13 @@ router.post(
       return res.status(400).json({ error: "Title and fact text are required." });
     }
 
-    // Position offsets (px, ±500)
-    const titleX  = parseIntField(body["titleX"],  0, -500, 500);
-    const titleY  = parseIntField(body["titleY"],  0, -500, 500);
-    const factX   = parseIntField(body["factX"],   0, -500, 500);
-    const factY   = parseIntField(body["factY"],   0, -500, 500);
-    const factByX = parseIntField(body["factByX"], 0, -500, 500);
-    const factByY = parseIntField(body["factByY"], 0, -500, 500);
+    // Position offsets (px, ±2000)
+    const titleX  = parseIntField(body["titleX"],  0, -2000, 2000);
+    const titleY  = parseIntField(body["titleY"],  0, -2000, 2000);
+    const factX   = parseIntField(body["factX"],   0, -2000, 2000);
+    const factY   = parseIntField(body["factY"],   0, -2000, 2000);
+    const factByX = parseIntField(body["factByX"], 0, -2000, 2000);
+    const factByY = parseIntField(body["factByY"], 0, -2000, 2000);
 
     // Duration: custom (5–60 s) or auto from audio
     const customDur = parseIntField(body["duration"], 0, 5, 60);
@@ -146,18 +172,27 @@ router.post(
       ? customDur
       : Math.min(Math.max(audioDuration, 5), 60);
 
+    // ── Font selection (script-aware) ─────────────────────────────────────
+    // Detect the dominant script in each field and pick the matching font.
+    // fontSpec returns either "fontfile=/path" or "font=Sans" for fallback.
+    const fontSpec = (text: string) => {
+      const f = pickFontFile(text);
+      return f ? `fontfile=${escapeDrawtext(f)}` : `font=Sans`;
+    };
+
     // ── Build drawtext filter strings ──────────────────────────────────────
     // TITLE — top, white bold text, red box, fade-in
     const titleLines      = wrapText(title.toUpperCase(), 28);
     const titleFontSize   = 72;
     const titleLineHeight = titleFontSize + 14;
     const titleBaseY      = 80 + titleY;
+    const titleFontSpec   = fontSpec(title);
 
     const titleFilters = titleLines.map((line, i) => {
       const y  = Math.max(10, titleBaseY + i * titleLineHeight);
       const xE = `(w-text_w)/2+${titleX}`;
       return (
-        `drawtext=fontsize=${titleFontSize}:fontcolor=white:font=Sans` +
+        `drawtext=${titleFontSpec}:fontsize=${titleFontSize}:fontcolor=white` +
         `:text=${escapeDrawtext(line)}` +
         `:x=${xE}:y=${y}` +
         `:box=1:boxcolor=red@0.85:boxborderw=18` +
@@ -171,12 +206,13 @@ router.post(
     const factFontSize   = 58;
     const factLineHeight = factFontSize + 12;
     const totalFactH     = factLines.length * factLineHeight;
+    const factFontSpec   = fontSpec(fact);
 
     const factFilters = factLines.map((line, i) => {
       const yE = `(h/2-${Math.floor(totalFactH / 2)}+${factY}+${i * factLineHeight})`;
       const xE = `(w-text_w)/2+${factX}`;
       return (
-        `drawtext=fontsize=${factFontSize}:fontcolor=black:font=Sans` +
+        `drawtext=${factFontSpec}:fontsize=${factFontSize}:fontcolor=black` +
         `:text=${escapeDrawtext(line)}` +
         `:x=${xE}:y=${yE}` +
         `:box=1:boxcolor=yellow@0.90:boxborderw=20` +
@@ -187,8 +223,9 @@ router.post(
 
     // FACT BY — bottom, white text, dark box, fade-in
     const factByText   = factBy ? `\u2014 ${factBy}` : "";
+    const factByFSpec  = factByText ? fontSpec(factByText) : "";
     const factByFilter = factByText
-      ? `drawtext=fontsize=42:fontcolor=white:font=Sans` +
+      ? `drawtext=${factByFSpec}:fontsize=42:fontcolor=white` +
         `:text=${escapeDrawtext(factByText)}` +
         `:x=(w-text_w)/2+${factByX}:y=h-120+${factByY}` +
         `:box=1:boxcolor=black@0.50:boxborderw=12` +
@@ -235,7 +272,7 @@ router.post(
     ];
 
     try {
-      await execFileAsync("ffmpeg", ffmpegArgs, { maxBuffer: 10 * 1024 * 1024 });
+      await execFileAsync("ffmpeg", ffmpegArgs, { maxBuffer: 10 * 1024 * 1024, env: fontEnv });
     } catch (err) {
       fs.unlink(imageFile.path, () => {});
       fs.unlink(audioFile.path, () => {});
