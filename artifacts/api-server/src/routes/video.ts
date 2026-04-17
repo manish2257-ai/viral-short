@@ -31,25 +31,39 @@ const upload = multer({
   storage,
   limits: { fileSize: 50 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    const isImage = /jpeg|jpg|png/.test(path.extname(file.originalname).toLowerCase().slice(1));
-    const isAudio = file.mimetype === "audio/mpeg" || file.mimetype === "audio/mp3";
+    const ext  = path.extname(file.originalname).toLowerCase().slice(1);
+    const mime = file.mimetype.toLowerCase();
+    // Accept images by extension
+    const isImage = /^(jpeg|jpg|png)$/.test(ext);
+    // Accept audio by extension OR common audio MIME types
+    const isAudio = /^(mp3|m4a|aac|ogg|wav)$/.test(ext)
+      || mime.startsWith("audio/")
+      || mime === "application/octet-stream";
     if (file.fieldname === "image" && isImage) return cb(null, true);
     if (file.fieldname === "audio" && isAudio) return cb(null, true);
-    cb(new Error(`Invalid file type for field "${file.fieldname}"`));
+    cb(new Error(`Invalid file type for field "${file.fieldname}" (got ext=${ext}, mime=${mime})`));
   },
 });
 
-// ── Text escaping for FFmpeg drawtext ────────────────────────────────────────
-// When arguments are passed via execFile (no shell), FFmpeg receives them raw.
-// FFmpeg's filter parser uses single-quotes to group values; inside single-quoted
-// strings the only chars that need escaping are ' and \, and % for drawtext.
+// ── Text escaping for FFmpeg drawtext (UNQUOTED mode) ────────────────────────
+// Single-quote wrapping cannot be used: inside FFmpeg single-quoted values,
+// backslash has NO special meaning, so \'  just closes the quote early.
+// In unquoted mode \X = literal X — we escape every char with filtergraph meaning:
+//   \  →  \\  (escape prefix)
+//   '  →  \'  (would open a quoted section)
+//   %  →  %%  (drawtext format-string)
+//   :  →  \:  (option separator)
+//   ,  →  \,  (filter-chain separator)
+//   [  →  \[  (filter-label delimiter)
+//   ]  →  \]  (filter-label delimiter)
 function escapeDrawtext(text: string): string {
   return text
-    .replace(/\\/g, "\\\\")   // backslash first
-    .replace(/'/g,  "\\'")    // single quote
-    .replace(/%/g,  "%%")     // percent (drawtext format string)
-    .replace(/:/g,  "\\:")    // colon (option separator)
-    .replace(/\[/g, "\\[")    // square brackets (filter labels)
+    .replace(/\\/g, "\\\\")
+    .replace(/'/g,  "\\'")
+    .replace(/%/g,  "%%")
+    .replace(/:/g,  "\\:")
+    .replace(/,/g,  "\\,")
+    .replace(/\[/g, "\\[")
     .replace(/\]/g, "\\]");
 }
 
@@ -144,11 +158,11 @@ router.post(
       const xE = `(w-text_w)/2+${titleX}`;
       return (
         `drawtext=fontsize=${titleFontSize}:fontcolor=white:font=Sans` +
-        `:text='${escapeDrawtext(line)}'` +
+        `:text=${escapeDrawtext(line)}` +
         `:x=${xE}:y=${y}` +
         `:box=1:boxcolor=red@0.85:boxborderw=18` +
         `:shadowcolor=black:shadowx=3:shadowy=3` +
-        `:alpha='min(t/0.3,1)'`
+        `:alpha=min(t/0.3\\,1)`
       );
     }).join(",");
 
@@ -163,11 +177,11 @@ router.post(
       const xE = `(w-text_w)/2+${factX}`;
       return (
         `drawtext=fontsize=${factFontSize}:fontcolor=black:font=Sans` +
-        `:text='${escapeDrawtext(line)}'` +
+        `:text=${escapeDrawtext(line)}` +
         `:x=${xE}:y=${yE}` +
         `:box=1:boxcolor=yellow@0.90:boxborderw=20` +
         `:shadowcolor=white@0.5:shadowx=2:shadowy=2` +
-        `:alpha='min(t/0.5,1)'`
+        `:alpha=min(t/0.5\\,1)`
       );
     }).join(",");
 
@@ -175,10 +189,10 @@ router.post(
     const factByText   = factBy ? `\u2014 ${factBy}` : "";
     const factByFilter = factByText
       ? `drawtext=fontsize=42:fontcolor=white:font=Sans` +
-        `:text='${escapeDrawtext(factByText)}'` +
+        `:text=${escapeDrawtext(factByText)}` +
         `:x=(w-text_w)/2+${factByX}:y=h-120+${factByY}` +
         `:box=1:boxcolor=black@0.50:boxborderw=12` +
-        `:alpha='min(t/0.7,1)'`
+        `:alpha=min(t/0.7\\,1)`
       : "";
 
     // ── Assemble filter_complex ───────────────────────────────────────────
@@ -228,7 +242,9 @@ router.post(
       // Capture stderr from the error for a useful message
       const msg = (err as NodeJS.ErrnoException & { stderr?: string }).stderr
         ?? (err instanceof Error ? err.message : String(err));
-      return res.status(500).json({ error: `FFmpeg failed: ${msg.slice(0, 600)}` });
+      // Show the last 1500 chars of stderr — FFmpeg puts the actual error at the end
+      const tail = msg.length > 1500 ? msg.slice(-1500) : msg;
+      return res.status(500).json({ error: `FFmpeg failed: ${tail}` });
     }
 
     fs.unlink(imageFile.path, () => {});
