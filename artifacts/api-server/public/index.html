@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Viral Fact Video Generator</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0f0f1a;
+      color: #f0f0f0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 520px;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 28px;
+      padding-top: 20px;
+    }
+
+    header h1 {
+      font-size: 2rem;
+      font-weight: 800;
+      background: linear-gradient(135deg, #ff4d4d, #ffd700);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      letter-spacing: -0.5px;
+    }
+
+    header p {
+      color: #aaa;
+      font-size: 0.9rem;
+      margin-top: 6px;
+    }
+
+    .card {
+      background: #1a1a2e;
+      border: 1px solid #2a2a42;
+      border-radius: 16px;
+      padding: 28px;
+    }
+
+    .field {
+      margin-bottom: 20px;
+    }
+
+    label {
+      display: block;
+      font-size: 0.82rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #aab;
+      margin-bottom: 8px;
+    }
+
+    input[type="text"],
+    textarea {
+      width: 100%;
+      background: #0f0f1a;
+      border: 1px solid #333355;
+      border-radius: 10px;
+      padding: 12px 14px;
+      color: #f0f0f0;
+      font-size: 1rem;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.2s;
+      resize: vertical;
+    }
+
+    input[type="text"]:focus,
+    textarea:focus {
+      border-color: #ff4d4d;
+    }
+
+    textarea {
+      min-height: 100px;
+    }
+
+    .upload-zone {
+      border: 2px dashed #333355;
+      border-radius: 10px;
+      padding: 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.2s;
+      position: relative;
+      background: #0f0f1a;
+    }
+
+    .upload-zone:hover,
+    .upload-zone.drag-over {
+      border-color: #ff4d4d;
+      background: #1a0a0a;
+    }
+
+    .upload-zone input[type="file"] {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+      width: 100%;
+      height: 100%;
+    }
+
+    .upload-zone .icon { font-size: 2rem; margin-bottom: 6px; }
+    .upload-zone .label { font-size: 0.85rem; color: #888; }
+    .upload-zone .filename {
+      font-size: 0.85rem;
+      color: #ffd700;
+      font-weight: 600;
+      margin-top: 4px;
+      word-break: break-all;
+    }
+
+    .btn {
+      width: 100%;
+      padding: 16px;
+      border: none;
+      border-radius: 12px;
+      font-size: 1.1rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.2s;
+      letter-spacing: 0.03em;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #ff4d4d, #c0392b);
+      color: white;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px rgba(255, 77, 77, 0.35);
+    }
+
+    .btn-primary:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .status {
+      margin-top: 20px;
+      padding: 14px 18px;
+      border-radius: 10px;
+      font-size: 0.9rem;
+      font-weight: 500;
+      display: none;
+    }
+
+    .status.info {
+      background: #1a2a3a;
+      border: 1px solid #1e4a7a;
+      color: #7ecfff;
+      display: block;
+    }
+
+    .status.error {
+      background: #2a1a1a;
+      border: 1px solid #7a1e1e;
+      color: #ff8888;
+      display: block;
+    }
+
+    .status.success {
+      background: #1a2a1a;
+      border: 1px solid #1e7a1e;
+      color: #88ff88;
+      display: block;
+    }
+
+    .progress-bar {
+      height: 4px;
+      background: #2a2a42;
+      border-radius: 2px;
+      margin-top: 10px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #ff4d4d, #ffd700);
+      border-radius: 2px;
+      width: 0%;
+      transition: width 0.5s ease;
+    }
+
+    .preview-section {
+      margin-top: 20px;
+      display: none;
+    }
+
+    .preview-section.visible { display: block; }
+
+    .preview-video {
+      width: 100%;
+      border-radius: 12px;
+      border: 1px solid #2a2a42;
+      background: #000;
+    }
+
+    .download-btn {
+      display: block;
+      margin-top: 12px;
+      text-align: center;
+      padding: 14px;
+      background: linear-gradient(135deg, #ffd700, #e6a800);
+      color: #1a1a00;
+      font-weight: 700;
+      font-size: 1rem;
+      border-radius: 12px;
+      text-decoration: none;
+      transition: all 0.2s;
+    }
+
+    .download-btn:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px rgba(255, 215, 0, 0.35);
+    }
+
+    .spinner {
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      border: 2px solid rgba(255,255,255,0.3);
+      border-top-color: white;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      vertical-align: middle;
+      margin-right: 8px;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .tip {
+      font-size: 0.78rem;
+      color: #555;
+      margin-top: 5px;
+    }
+
+    footer {
+      text-align: center;
+      color: #444;
+      font-size: 0.78rem;
+      margin-top: 28px;
+      padding-bottom: 20px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🎬 Viral Fact Video</h1>
+      <p>Upload an image + audio, add your fact, generate a shareable video</p>
+    </header>
+
+    <div class="card">
+      <form id="videoForm" novalidate>
+
+        <!-- Image Upload -->
+        <div class="field">
+          <label>Background Image</label>
+          <div class="upload-zone" id="imageZone">
+            <input type="file" name="image" id="imageInput" accept=".jpg,.jpeg,.png" required />
+            <div class="icon">🖼️</div>
+            <div class="label">Tap to select JPG or PNG</div>
+            <div class="filename" id="imageFilename"></div>
+          </div>
+          <div class="tip">Recommended: portrait orientation (9:16)</div>
+        </div>
+
+        <!-- Audio Upload -->
+        <div class="field">
+          <label>Background Music</label>
+          <div class="upload-zone" id="audioZone">
+            <input type="file" name="audio" id="audioInput" accept=".mp3,audio/mpeg" required />
+            <div class="icon">🎵</div>
+            <div class="label">Tap to select MP3</div>
+            <div class="filename" id="audioFilename"></div>
+          </div>
+          <div class="tip">Max 30 seconds will be used</div>
+        </div>
+
+        <!-- Title -->
+        <div class="field">
+          <label>Title (top text)</label>
+          <input type="text" name="title" id="titleInput" placeholder="e.g. DID YOU KNOW?" maxlength="80" required />
+        </div>
+
+        <!-- Fact -->
+        <div class="field">
+          <label>Fact (main content)</label>
+          <textarea name="fact" id="factInput" placeholder="Type your interesting fact here..." maxlength="300" required></textarea>
+          <div class="tip"><span id="factCount">0</span>/300 characters</div>
+        </div>
+
+        <!-- Fact By -->
+        <div class="field">
+          <label>Fact By (author, optional)</label>
+          <input type="text" name="factBy" id="factByInput" placeholder="e.g. NASA, Wikipedia, @youraccount" maxlength="60" />
+        </div>
+
+        <button type="submit" class="btn btn-primary" id="submitBtn">
+          🎬 Create Video
+        </button>
+      </form>
+
+      <!-- Status -->
+      <div class="status" id="statusBox">
+        <div id="statusText"></div>
+        <div class="progress-bar" id="progressBar" style="display:none">
+          <div class="progress-fill" id="progressFill"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Preview + Download -->
+    <div class="preview-section" id="previewSection">
+      <video class="preview-video" id="previewVideo" controls playsinline></video>
+      <a class="download-btn" id="downloadBtn" href="#" download="viral-fact-video.mp4">
+        ⬇️ Download Video
+      </a>
+    </div>
+
+    <footer>Videos are 1080×1920 vertical MP4 · Processed securely · Not stored</footer>
+  </div>
+
+  <script>
+    // Character counter for fact textarea
+    const factInput = document.getElementById('factInput');
+    const factCount = document.getElementById('factCount');
+    factInput.addEventListener('input', () => {
+      factCount.textContent = factInput.value.length;
+    });
+
+    // Show filename on file pick
+    function setupFileZone(inputId, filenameId, zoneId) {
+      const input = document.getElementById(inputId);
+      const filenameEl = document.getElementById(filenameId);
+      const zone = document.getElementById(zoneId);
+
+      input.addEventListener('change', () => {
+        if (input.files[0]) {
+          filenameEl.textContent = input.files[0].name;
+          zone.style.borderColor = '#ffd700';
+        } else {
+          filenameEl.textContent = '';
+          zone.style.borderColor = '';
+        }
+      });
+
+      // Drag-over visual
+      zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag-over'); });
+      zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+      zone.addEventListener('drop', () => zone.classList.remove('drag-over'));
+    }
+
+    setupFileZone('imageInput', 'imageFilename', 'imageZone');
+    setupFileZone('audioInput', 'audioFilename', 'audioZone');
+
+    // Status helpers
+    function showStatus(type, text) {
+      const box = document.getElementById('statusBox');
+      const txt = document.getElementById('statusText');
+      box.className = `status ${type}`;
+      txt.innerHTML = text;
+    }
+
+    function hideStatus() {
+      document.getElementById('statusBox').className = 'status';
+    }
+
+    function setProgress(pct) {
+      const bar = document.getElementById('progressBar');
+      const fill = document.getElementById('progressFill');
+      bar.style.display = pct >= 0 ? 'block' : 'none';
+      fill.style.width = `${pct}%`;
+    }
+
+    // Form submission
+    const form = document.getElementById('videoForm');
+    const submitBtn = document.getElementById('submitBtn');
+    const previewSection = document.getElementById('previewSection');
+    const previewVideo = document.getElementById('previewVideo');
+    const downloadBtn = document.getElementById('downloadBtn');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+
+      const image = document.getElementById('imageInput').files[0];
+      const audio = document.getElementById('audioInput').files[0];
+      const title = document.getElementById('titleInput').value.trim();
+      const fact = document.getElementById('factInput').value.trim();
+
+      if (!image) return showStatus('error', '⚠️ Please select a background image.');
+      if (!audio) return showStatus('error', '⚠️ Please select a background music file.');
+      if (!title) return showStatus('error', '⚠️ Please enter a title.');
+      if (!fact) return showStatus('error', '⚠️ Please enter a fact.');
+
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = '<span class="spinner"></span>Generating…';
+      previewSection.classList.remove('visible');
+
+      showStatus('info', '<span class="spinner"></span>Uploading files and generating your video… this may take 20–60 seconds.');
+      setProgress(10);
+
+      // Simulate progress animation while waiting
+      let progress = 10;
+      const progressInterval = setInterval(() => {
+        progress = Math.min(progress + Math.random() * 8, 88);
+        setProgress(progress);
+      }, 1500);
+
+      try {
+        const formData = new FormData(form);
+
+        const response = await fetch('/api/generate-video', {
+          method: 'POST',
+          body: formData,
+        });
+
+        clearInterval(progressInterval);
+        setProgress(100);
+
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.error || `Server error ${response.status}`);
+        }
+
+        const data = await response.json();
+
+        if (!data.downloadUrl) throw new Error('No download URL received.');
+
+        showStatus('success', '✅ Video ready! Preview below or tap Download.');
+
+        // Show video preview
+        previewVideo.src = data.downloadUrl;
+        downloadBtn.href = data.downloadUrl;
+        previewSection.classList.add('visible');
+        previewVideo.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+      } catch (err) {
+        clearInterval(progressInterval);
+        setProgress(-1);
+        showStatus('error', `❌ ${err.message || 'Something went wrong. Please try again.'}`);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = '🎬 Create Video';
+      }
+    });
+  </script>
+</body>
+</html>
